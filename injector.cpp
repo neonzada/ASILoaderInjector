@@ -3,7 +3,7 @@
 
 #include "injector.hpp"
 #define MODULE_TIMEOUT 15000 //in ms
-#define DEBUG_MODE
+//#define DEBUG_MODE
 
 DWORD GetProcessIdByName(const std::string& procName){
 	DWORD pid = 0;
@@ -70,24 +70,27 @@ uintptr_t GetModuleBaseAddress(DWORD pid, const std::string& moduleName){
 bool InjectDLL(DWORD pid, const std::string& dllPath){
 	if(dllPath.empty()) return false;
 
+	// fuck you give me all your permissions
+	// HANDLE hProc = OpenProcess(PROCESS_ALL_ACCESS, FALSE, pid);
+	
 	// Creates a handle to the remote process with rw permissions
-	HANDLE hProc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION |
-							   PROCESS_VM_WRITE | PROCESS_VM_READ, FALSE, pid);
+	HANDLE hProc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ, FALSE, pid);
+	
 	if(!hProc){
-		std::cerr << "[INJECTION] OpenProcess failed: " << GetLastError() << std::endl;
+		std::cerr << "[INJECTION] OpenProcess failed: " << getLastErrorAsString() << std::endl;
 		return false;
 	}
 
 	size_t size = dllPath.size() + 1; //for null terminator
 	LPVOID remoteMem = VirtualAllocEx(hProc, nullptr, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 	if(!remoteMem){
-		std::cerr << "[INJECTION] VirtualAllocEx failed: " << GetLastError() << std::endl;
+		std::cerr << "[INJECTION] VirtualAllocEx failed: " << getLastErrorAsString() << std::endl;
 		CloseHandle(hProc);
 		return false;
 	}
 
 	if(!WriteProcessMemory(hProc, remoteMem, dllPath.c_str(), size, nullptr)){ //change nullptr to SIZE_T in order to check how many bytes were written
-		std::cerr << "[INJECTION] WriteProcessMemory failed: " << GetLastError() << std::endl;
+		std::cerr << "[INJECTION] WriteProcessMemory failed: " << getLastErrorAsString() << std::endl;
 		VirtualFreeEx(hProc, remoteMem, 0, MEM_RELEASE);
 		CloseHandle(hProc);
 		return false;
@@ -95,7 +98,7 @@ bool InjectDLL(DWORD pid, const std::string& dllPath){
 
 	HMODULE hKernel32 = GetModuleHandleA("Kernel32");
 	if(!hKernel32){
-		std::cerr << "[INJECTION] GetModuleHandleA failed: " << GetLastError() << std::endl;
+		std::cerr << "[INJECTION] GetModuleHandleA failed: " << getLastErrorAsString() << std::endl;
 		VirtualFreeEx(hProc, remoteMem, 0, MEM_RELEASE);
 		CloseHandle(hProc);
 		return false;
@@ -113,7 +116,7 @@ bool InjectDLL(DWORD pid, const std::string& dllPath){
 		                                (LPTHREAD_START_ROUTINE)loadLibAddr,
 										remoteMem, 0, nullptr);
 	if(!hThread){
-		std::cerr << "[INJECTION] CreateRemoteThread failed: " << GetLastError() << std::endl;
+		std::cerr << "[INJECTION] CreateRemoteThread failed: " << getLastErrorAsString() << std::endl;
 		VirtualFreeEx(hProc, remoteMem, 0, MEM_RELEASE);
 		CloseHandle(hProc);
 		return false;
@@ -143,7 +146,7 @@ bool WriteBytesRemote(HANDLE hProc, uintptr_t address, const std::vector<uint8_t
 bool PatchRemoteAddress(DWORD pid, const std::string& moduleName, uintptr_t offset, const std::vector<uint8_t>& newBytes){
 	HANDLE hProc = OpenProcess(PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, FALSE, pid);
 	if(!hProc){
-		std::cerr << "[PATCH] OpenProcess failed: " << GetLastError() << std::endl;
+		std::cerr << "[PATCH] OpenProcess failed: " << getLastErrorAsString() << std::endl;
 		return false;
 	}
 
@@ -228,7 +231,7 @@ int main(int argc, char *argv[]){
 			std::cout << "DLL injection successful" << std::endl;
 		}
 	
-		std::cout << "Waiting module '" << moduleName << "' to be loaded..." << std::endl;
+		std::cout << "Waiting for module '" << moduleName << "' to be loaded..." << std::endl;
 		if(!WaitForModule(pid, moduleName, MODULE_TIMEOUT)){
 			std::cerr << "Timeout" << std::endl;
 			return EXIT_FAILURE;

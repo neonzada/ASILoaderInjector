@@ -113,3 +113,21 @@ bool WaitForModule(DWORD pid, const std::string& moduleName, int timeout);
  * @return Vector containing parsed bytes; empty vector if no valid tokens.
  */
 std::vector<uint8_t> parseHexBytes(const std::string& s);
+
+/**
+ * @brief Returns a human-readable version of the GetLastError() function return.
+ * @return String with the error message.
+ */
+std::string getLastErrorAsString(){
+	DWORD err = GetLastError();
+	if(!err){ return ""; }
+	char* message = 0;
+
+	size_t size = FormatMessageA(
+		FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+		0, err, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), (char*)&message, 0, nullptr);
+	
+	std::string res(message, size);
+	LocalFree(message);
+	return res;
+}
