@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <comdef.h> //const WCHAR* to const char* conversion
+#include <versionhelpers.h> //checking windows version
 
 /**
  * @brief Gets the process ID via the name of the desired active process.

@@ -3,7 +3,7 @@
 
 #include "injector.hpp"
 #define MODULE_TIMEOUT 15000 //in ms
-//#define DEBUG_MODE
+#define DEBUG_MODE
 
 DWORD GetProcessIdByName(const std::string& procName){
 	DWORD pid = 0;
@@ -15,16 +15,18 @@ DWORD GetProcessIdByName(const std::string& procName){
 	PROCESSENTRY32 pe;
 	pe.dwSize = sizeof(pe); //required by winapi as not initializing dwSize results in Process32First failure (https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/ns-tlhelp32-processentry32w)
 
-	// WCHAR* to char* conversion
-	_bstr_t b(pe.szExeFile);
-	const char* convertedName = b;
-
-	#ifdef DEBUG_MODE
-	std::cout << "exeName: " << convertedName << "\n";
-	#endif
-
+	
 	if(Process32First(snap, &pe)){ //enum all process and compares them
 		do{
+			// WCHAR* to char* conversion
+			_bstr_t b(pe.szExeFile);
+			const char* convertedName = b;
+		
+			#ifdef DEBUG_MODE
+			std::cout << "exeName: " << convertedName << "\n";
+			std::cout << "exeName normal: " << pe.szExeFile << "\n";
+			#endif
+
 			if(_stricmp(convertedName, procName.c_str()) == 0){
 				pid = pe.th32ProcessID;
 				break;
@@ -44,15 +46,17 @@ uintptr_t GetModuleBaseAddress(DWORD pid, const std::string& moduleName){
 	MODULEENTRY32 me;
 	me.dwSize = sizeof(me);
 
-	_bstr_t b(me.szModule);
-	const char* convertedName = b;
-
-	#ifdef DEBUG_MODE
-	std::cout << "exeName: " << convertedName << "\n";
-	#endif
-
+	
 	if(Module32First(snap, &me)){
 		do{
+			_bstr_t b(me.szModule);
+			const char* convertedName = b;
+		
+			#ifdef DEBUG_MODE
+			std::cout << "exeName: " << convertedName << "\n";
+			std::cout << "exeName normal: " << me.szModule << "\n";
+			#endif
+
 			if(_stricmp(convertedName, moduleName.c_str()) == 0 || _stricmp(convertedName, moduleName.c_str()) == 0){
 				base = reinterpret_cast<uintptr_t>(me.modBaseAddr);
 				break;
@@ -187,57 +191,63 @@ std::vector<uint8_t> parseHexBytes(const std::string& s){
 }
 
 int main(int argc, char *argv[]){
-	std::cout << "Injector (MSVC) for ASI Loader / runtime patch" << std::endl;
-	if(argc < 4){
-		std::cout << "Usage: injector.exe <process.exe> <path_to_dll> <moduleName:offsetHex> [patchBytesHex,...]" << std::endl;
-		std::cout << "Example:\n\tinjector mspaint.exe C:\\mods\\myasi.dll mspaint.exe:0x123456 90,90,90" << std::endl;
-	}
-	
-	std::string procName = argv[1];
-	std::string dllPath = argv[2];
-	std::string modOffset = argv[3];
+	if(IsWindowsXPOrGreater()){
 
-	size_t colon = modOffset.find(':');
-	if(colon == std::string::npos){
-		std::cerr << "moduleName:offset formatting error" << std::endl;
-		return EXIT_FAILURE;
-	}
-	std::string moduleName = modOffset.substr(0, colon);
-	uintptr_t offset = std::stoull(modOffset.substr(colon + 1), nullptr, 0);
-
-	std::vector<uint8_t> patchBytes;
-	if(argc >= 5) patchBytes = parseHexBytes(argv[4]);
-
-	DWORD pid = GetProcessIdByName(procName);
-	if(!pid){
-		std::cerr << "Process '" << procName << "' not found. Open the process before or specify the correct name" << std::endl;
-		return EXIT_FAILURE;
-	}
-	std::cout << "PID: " << pid << std::endl;
-
-	std::cout << "Injecting DLL: " << dllPath << "..." << std::endl;
-	if(!InjectDLL(pid, dllPath)){
-		std::cerr << "Failure injecting DLL, trying to directly patch bytes..." << std::endl;
-	}else{
-		std::cout << "DLL injection successful" << std::endl;
-	}
-
-	std::cout << "Waiting module '" << moduleName << "' to be loaded..." << std::endl;
-	if(!WaitForModule(pid, moduleName, MODULE_TIMEOUT)){
-		std::cerr << "Timeout" << std::endl;
-		return EXIT_FAILURE;
-	}
-	
-	std::cout << "Module is loaded. Applying patch..." << std::endl;
-	if(!patchBytes.empty()){
-		if(PatchRemoteAddress(pid, moduleName, offset, patchBytes)){
-			std::cout << "Patch applied successfully at 0x" << std::hex << offset << std::endl;
-		}else{
-			std::cerr << "Failure applying patch" << std::endl;
+		std::cout << "Injector (MSVC) for ASI Loader / runtime patch" << std::endl;
+		if(argc < 4){
+			std::cout << "Usage: injector.exe <process.exe> <path_to_dll> <moduleName:offsetHex> [patchBytesHex,...]" << std::endl;
+			std::cout << "Example:\n\tinjector mspaint.exe C:\\mods\\myasi.dll mspaint.exe:0x123456 90,90,90" << std::endl;
 		}
-	}else{
-		std::cout << "No patch bytes provided, DLL injection was successful" << std::endl;
-	}
+		
+		std::string procName = argv[1];
+		std::string dllPath = argv[2];
+		std::string modOffset = argv[3];
 	
-	return EXIT_SUCCESS;
+		size_t colon = modOffset.find(':');
+		if(colon == std::string::npos){
+			std::cerr << "moduleName:offset formatting error" << std::endl;
+			return EXIT_FAILURE;
+		}
+		std::string moduleName = modOffset.substr(0, colon);
+		uintptr_t offset = std::stoull(modOffset.substr(colon + 1), nullptr, 0);
+	
+		std::vector<uint8_t> patchBytes;
+		if(argc >= 5) patchBytes = parseHexBytes(argv[4]);
+	
+		DWORD pid = GetProcessIdByName(procName);
+		if(!pid){
+			std::cerr << "Process '" << procName << "' not found. Open the process before or specify the correct name" << std::endl;
+			return EXIT_FAILURE;
+		}
+		std::cout << "PID: " << pid << std::endl;
+	
+		std::cout << "Injecting DLL: " << dllPath << "..." << std::endl;
+		if(!InjectDLL(pid, dllPath)){
+			std::cerr << "Failure injecting DLL, trying to directly patch bytes..." << std::endl;
+		}else{
+			std::cout << "DLL injection successful" << std::endl;
+		}
+	
+		std::cout << "Waiting module '" << moduleName << "' to be loaded..." << std::endl;
+		if(!WaitForModule(pid, moduleName, MODULE_TIMEOUT)){
+			std::cerr << "Timeout" << std::endl;
+			return EXIT_FAILURE;
+		}
+		
+		std::cout << "Module is loaded. Applying patch..." << std::endl;
+		if(!patchBytes.empty()){
+			if(PatchRemoteAddress(pid, moduleName, offset, patchBytes)){
+				std::cout << "Patch applied successfully at 0x" << std::hex << offset << std::endl;
+			}else{
+				std::cerr << "Failure applying patch" << std::endl;
+			}
+		}else{
+			std::cout << "No patch bytes provided, DLL injection was successful" << std::endl;
+		}
+		
+		return EXIT_SUCCESS;
+	}else{
+		std::cout << "Method not supported by OS. Terminating..." << std::endl;
+		return EXIT_FAILURE;
+	}
 }
