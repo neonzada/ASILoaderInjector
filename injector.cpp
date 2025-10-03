@@ -89,12 +89,14 @@ bool InjectDLL(DWORD pid, const std::string& dllPath){
 		return false;
 	}
 
-	if(!WriteProcessMemory(hProc, remoteMem, dllPath.c_str(), size, nullptr)){ //change nullptr to SIZE_T in order to check how many bytes were written
+	size_t bytesWritten = 0;
+	if(!WriteProcessMemory(hProc, remoteMem, dllPath.c_str(), size, &bytesWritten)){ //change nullptr to SIZE_T in order to check how many bytes were written
 		std::cerr << "[INJECTION] WriteProcessMemory failed: " << getLastErrorAsString() << std::endl;
 		VirtualFreeEx(hProc, remoteMem, 0, MEM_RELEASE);
 		CloseHandle(hProc);
 		return false;
 	}
+	std::cout << "[INJECTION] Number of bytes written: " << bytesWritten << std::endl;
 
 	HMODULE hKernel32 = GetModuleHandleA("Kernel32");
 	if(!hKernel32){
@@ -139,11 +141,13 @@ bool WriteBytesRemote(HANDLE hProc, uintptr_t address, const std::vector<uint8_t
 
 	VirtualProtectEx(hProc, (LPVOID)address, data.size(), PAGE_EXECUTE_READWRITE, &oldProtect);
 	bool ok = WriteProcessMemory(hProc, (LPVOID)address, data.data(), data.size(), &written) && written == data.size();
+	std::cout << "[PATCH] Number of bytes written: " << written << std::endl;
 	VirtualProtectEx(hProc, (LPVOID)address, data.size(), oldProtect, &oldProtect);
 	return ok;
 }
 
 bool PatchRemoteAddress(DWORD pid, const std::string& moduleName, uintptr_t offset, const std::vector<uint8_t>& newBytes){
+	//TODO: >really< check if bytes are being patched properly into the process
 	HANDLE hProc = OpenProcess(PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, FALSE, pid);
 	if(!hProc){
 		std::cerr << "[PATCH] OpenProcess failed: " << getLastErrorAsString() << std::endl;
@@ -175,6 +179,7 @@ bool WaitForModule(DWORD pid, const std::string& moduleName, int timeout){
 }
 
 std::vector<uint8_t> parseHexBytes(const std::string& s){
+	//TODO: improve parsing of bytes
 	std::vector<uint8_t> out;
 	size_t pos = 0;
 	while(pos < s.size()){
@@ -193,8 +198,23 @@ std::vector<uint8_t> parseHexBytes(const std::string& s){
 	return out;
 }
 
+std::string getLastErrorAsString(){
+	DWORD err = GetLastError();
+	if(!err){ return ""; }
+	char* message = 0;
+
+	size_t size = FormatMessageA(
+		FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+		0, err, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), (char*)&message, 0, nullptr);
+	
+	std::string res(message, size);
+	LocalFree(message);
+	return res;
+}
+
 int main(int argc, char *argv[]){
 	if(IsWindowsXPOrGreater()){
+		HANDLE stdHandle = GetStdHandle(STD_OUTPUT_HANDLE);
 
 		std::cout << "Injector (MSVC) for ASI Loader / runtime patch" << std::endl;
 		if(argc < 4){
@@ -208,44 +228,81 @@ int main(int argc, char *argv[]){
 	
 		size_t colon = modOffset.find(':');
 		if(colon == std::string::npos){
-			std::cerr << "moduleName:offset formatting error" << std::endl;
+			SetConsoleTextAttribute(stdHandle, 0x0C);
+			std::cerr << "Formatting error: expected <moduleName:offset>" << std::endl;
+			SetConsoleTextAttribute(stdHandle, 0x0F);
 			return EXIT_FAILURE;
 		}
 		std::string moduleName = modOffset.substr(0, colon);
-		uintptr_t offset = std::stoull(modOffset.substr(colon + 1), nullptr, 0);
 	
+		std::string offsetStr = modOffset.substr(colon + 1);
+		if (offsetStr.empty()){
+			SetConsoleTextAttribute(stdHandle, 0x0C);
+			std::cerr << "Formatting error: missing offset after ':'\n";
+			SetConsoleTextAttribute(stdHandle, 0x0F);
+			return EXIT_FAILURE;
+		}
+		uintptr_t offset = 0;
+		try{
+			offset = static_cast<uintptr_t>(std::stoull(offsetStr, nullptr, 0));
+		}catch (const std::invalid_argument&){
+			SetConsoleTextAttribute(stdHandle, 0x0C);
+			std::cerr << "Invalid offset: not a number: '" << offsetStr << "'\n";
+			SetConsoleTextAttribute(stdHandle, 0x0F);
+			return EXIT_FAILURE;
+		}catch (const std::out_of_range&){
+			SetConsoleTextAttribute(stdHandle, 0x0C);
+			std::cerr << "Invalid offset: out of range: '" << offsetStr << "'\n";
+			SetConsoleTextAttribute(stdHandle, 0x0F);
+			return EXIT_FAILURE;
+		}
+
 		std::vector<uint8_t> patchBytes;
 		if(argc >= 5) patchBytes = parseHexBytes(argv[4]);
 	
 		DWORD pid = GetProcessIdByName(procName);
 		if(!pid){
+			SetConsoleTextAttribute(stdHandle, 0x0C);
 			std::cerr << "Process '" << procName << "' not found. Open the process before or specify the correct name" << std::endl;
+			SetConsoleTextAttribute(stdHandle, 0x0F);
 			return EXIT_FAILURE;
 		}
 		std::cout << "PID: " << pid << std::endl;
 	
 		std::cout << "Injecting DLL: " << dllPath << "..." << std::endl;
 		if(!InjectDLL(pid, dllPath)){
+			SetConsoleTextAttribute(stdHandle, 0x0C);
 			std::cerr << "Failure injecting DLL, trying to directly patch bytes..." << std::endl;
+			SetConsoleTextAttribute(stdHandle, 0x0F);
 		}else{
+			SetConsoleTextAttribute(stdHandle, 0x0A);
 			std::cout << "DLL injection successful" << std::endl;
+			SetConsoleTextAttribute(stdHandle, 0x0F);
 		}
 	
 		std::cout << "Waiting for module '" << moduleName << "' to be loaded..." << std::endl;
 		if(!WaitForModule(pid, moduleName, MODULE_TIMEOUT)){
+			SetConsoleTextAttribute(stdHandle, 0x0C);
 			std::cerr << "Timeout" << std::endl;
+			SetConsoleTextAttribute(stdHandle, 0x0F);
 			return EXIT_FAILURE;
 		}
 		
 		std::cout << "Module is loaded. Applying patch..." << std::endl;
 		if(!patchBytes.empty()){
 			if(PatchRemoteAddress(pid, moduleName, offset, patchBytes)){
+				SetConsoleTextAttribute(stdHandle, 0x0A);
 				std::cout << "Patch applied successfully at 0x" << std::hex << offset << std::endl;
+				SetConsoleTextAttribute(stdHandle, 0x0F);
 			}else{
+				SetConsoleTextAttribute(stdHandle, 0x0C);
 				std::cerr << "Failure applying patch" << std::endl;
+				SetConsoleTextAttribute(stdHandle, 0x0F);
 			}
 		}else{
+			SetConsoleTextAttribute(stdHandle, 0x0A);
 			std::cout << "No patch bytes provided, DLL injection was successful" << std::endl;
+			SetConsoleTextAttribute(stdHandle, 0x0F);
 		}
 		
 		return EXIT_SUCCESS;
